@@ -70,24 +70,39 @@ export async function loadQuestionsData() {
  */
 const unknownQuestions = new Set();
 
-/** 本轮答题的未命中收集：每次开始答题前清空，结束后由 UI 读取展示 */
-const runMissedQuestions = new Set();
+// 本轮答题数据按 tokenId 分桶：批量答题是多账号并发，共用一份状态会串号
+// （此前全局单 Set 在并发时会被别的账号 beginQuestionRun 清掉，未命中记录互相污染）
+const runMissedQuestions = new Map(); // tokenId -> Set<string>
+const answerFeedback = new Map(); // tokenId -> Array<{index, id, question, chose, resp}>
 
-/** 开始一轮新的答题：清空本轮未命中记录 */
-export function beginQuestionRun() {
-  runMissedQuestions.clear();
+/** 开始一轮新的答题：清空该账号的本轮未命中与逐题应答记录 */
+export function beginQuestionRun(tokenId) {
+  runMissedQuestions.set(tokenId, new Set());
+  answerFeedback.set(tokenId, []);
 }
 
 /** 获取本轮答题中题库未命中的题目列表 */
-export function getRunMissedQuestions() {
-  return [...runMissedQuestions];
+export function getRunMissedQuestions(tokenId) {
+  return [...(runMissedQuestions.get(tokenId) || [])];
+}
+
+/** 获取本轮逐题应答记录（服务器对每次 study_answer 的回包，用于定位答错的题） */
+export function getAnswerFeedback(tokenId) {
+  return answerFeedback.get(tokenId) || [];
 }
 
 /** 记录一次未命中（全局收集 + 本轮收集，用于补充题库与 UI 展示） */
-function recordMissedQuestion(question) {
+function recordMissedQuestion(question, tokenId) {
   const text = String(question).trim();
   unknownQuestions.add(text);
-  runMissedQuestions.add(text);
+  if (tokenId !== undefined) {
+    runMissedQuestions.get(tokenId)?.add(text);
+  }
+}
+
+/** 记录一次逐题应答 */
+export function recordAnswerFeedback(tokenId, entry) {
+  answerFeedback.get(tokenId)?.push(entry);
 }
 
 // 否定词守卫：一侧含否定词而另一侧不含时，极可能是「是/不是」类措辞相反的变体题。
@@ -174,9 +189,10 @@ export function matchQuestion(questionFromDB, actualQuestion, threshold = 1) {
  * 查找题目答案
  * 先精确包含匹配，未命中再用字符相似度兜底（容错题库错别字）
  * @param {string} question - 题目文本
+ * @param {string} tokenId - 账号ID，用于按账号分桶记录未命中
  * @returns {Promise<number|null>} - 答案选项(1-4)，未找到返回null
  */
-export async function findAnswer(question) {
+export async function findAnswer(question, tokenId) {
   try {
     const questions = await loadQuestionsData();
 
@@ -213,7 +229,7 @@ export async function findAnswer(question) {
         const runnerUp = containmentHits[1];
         if (top.name.length - runnerUp.name.length < 2) {
           // 歧义：多个不同答案的候选长度接近，无法自信判断
-          recordMissedQuestion(question);
+          recordMissedQuestion(question, tokenId);
           return null;
         }
       }
@@ -244,7 +260,7 @@ export async function findAnswer(question) {
     }
 
     // 记录未命中题目，便于后续补充题库
-    recordMissedQuestion(question);
+    recordMissedQuestion(question, tokenId);
     return null;
   } catch (error) {
     console.error("❌ 查找答案时出错:", error);

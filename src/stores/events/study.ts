@@ -1,7 +1,12 @@
 import type { EVM, XyzwSession } from ".";
 import { isInCurrentWeek, sleep } from "@/utils/base";
 import { gameLogger } from "@/utils/logger";
-import { findAnswer, beginQuestionRun, getRunMissedQuestions } from "@/utils/studyQuestionsFromJSON";
+import {
+  beginQuestionRun,
+  findAnswer,
+  getRunMissedQuestions,
+  recordAnswerFeedback,
+} from "@/utils/studyQuestionsFromJSON";
 
 export const StudyPlugin = ({ onSome, $emit }: EVM) => {
   onSome(
@@ -71,7 +76,11 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
       };
       try {
         // 开始新一轮答题：清空本轮题库未命中记录，答完后写入 studyStatus 供 UI 展示
-        beginQuestionRun();
+        beginQuestionRun(tokenId);
+        // 服务器对 study_answer 是否逐题回包未知：先按有回包试收（2s 超时），
+        // 首次超时即判定不回包，后续回退为发完就忘，避免整轮白等 10 次超时。
+        // 答错定位依赖这些回包：超时=拿不到逐题对错，只能靠总数差值
+        let expectAnswerReply = true;
         // 遍历题目并回答
         for (let i = 0; i < questionList.length; i++) {
           const question = questionList[i];
@@ -83,7 +92,7 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
           );
 
           // 查找答案（异步）
-          let answer = await findAnswer(questionText);
+          let answer = await findAnswer(questionText, tokenId);
 
           if (answer === null) {
             answer = 1;
@@ -94,17 +103,44 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
             gameLogger.debug(`找到答案: ${answer}`);
           }
 
-          // 发送答案
-          try {
+          // 发送答案：优先等逐题回包；超时/断连则本题不再重发（超时≠未送达，
+          // 重发可能重复提交），后续题目直接发完就忘
+          let answerResp: any = null;
+          if (expectAnswerReply) {
+            try {
+              answerResp = await client?.sendWithPromise(
+                "study_answer",
+                {
+                  id: studyId,
+                  option: [answer],
+                  questionId: [questionId],
+                },
+                2000,
+              );
+            } catch (error) {
+              expectAnswerReply = false;
+              gameLogger.debug(
+                `study_answer 逐题回包未收到，回退发完就忘`,
+                error,
+              );
+            }
+          } else {
             client?.send("study_answer", {
               id: studyId,
               option: [answer],
               questionId: [questionId],
             });
-            gameLogger.verbose(`已提交题目 ${i + 1} 的答案: ${answer}`);
-          } catch (error) {
-            gameLogger.error(`提交答案失败 (题目 ${i + 1}):`, error);
           }
+          recordAnswerFeedback(tokenId, {
+            index: i + 1,
+            id: questionId,
+            question: questionText,
+            chose: answer,
+            resp: answerResp ?? null,
+          });
+          gameLogger.verbose(
+            `已提交题目 ${i + 1} 的答案: ${answer}${answerResp ? " (有回包)" : ""}`,
+          );
 
           // 更新已回答题目数量
           gameData.value.studyStatus.answeredCount = i + 1;
@@ -115,7 +151,8 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
           }
         }
         // 本轮题库未命中（已盲选默认答案）的题目列表，供批量任务日志展示、方便补题库
-        gameData.value.studyStatus.missedQuestions = getRunMissedQuestions();
+        gameData.value.studyStatus.missedQuestions =
+          getRunMissedQuestions(tokenId);
         // 延迟1500ms后领取奖励
         await sleep(1500);
         $emit.emit("I-study-week-forward", data);

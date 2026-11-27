@@ -3,8 +3,8 @@
  * 包含: claimHangUpRewards, batchAddHangUpTime, batchStudy, batchclubsign
  */
 import { isInCurrentWeek } from "@/utils/base";
-import { fillHangUpTime, runWithDailyTaskLock } from "@/utils/dailyTaskState";
 import { classifyBusinessError } from "@/utils/batch/errorClassifier";
+import { fillHangUpTime, runWithDailyTaskLock } from "@/utils/dailyTaskState";
 
 /**
  * 判断本周答题是否已完成（答满10题且开始时间在本周内）
@@ -168,7 +168,7 @@ export function createTasksHangUp(deps) {
     });
 
     // Preload questions
-    const { preloadQuestions } =
+    const { preloadQuestions, getAnswerFeedback } =
       await import("@/utils/studyQuestionsFromJSON.js");
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -309,6 +309,10 @@ export function createTasksHangUp(deps) {
             type: "success",
           });
 
+          // 题库未命中的题目（盲选了默认答案A）：列出来方便对照游戏补题库
+          const missedQuestions =
+            tokenStore.gameData?.studyStatus?.missedQuestions || [];
+
           // 结算本轮答对/答错题数（用各自账号的连接查询，避免共享状态串号）
           // maxCorrectNum 为本周最高答对数：仅当本轮刷新纪录(或首次作答)时能确定本轮答对数
           if (beforeCorrect !== null) {
@@ -335,6 +339,16 @@ export function createTasksHangUp(deps) {
                     message: `${token.name} 答题结果: 共${total}题, 答对${correct}题, 答错${wrong}题 (本周最高答对${after}/10)`,
                     type: "success",
                   });
+                  // 答错但题库全命中：题库里存的答案本身有错（或相似度兜底命中了答案不同的变体题）。
+                  // 未命中的题走盲选会单独列 warning，这类"库内错答"只能靠这条提示发现，
+                  // 因为 study_answer 逐题响应未读、协议对错字段未知，无法定位到具体哪题
+                  if (wrong > 0 && missedQuestions.length === 0) {
+                    addLog({
+                      time: new Date().toLocaleTimeString(),
+                      message: `${token.name} 本轮答错${wrong}题但题库全命中→题库中存在错误答案，需对照游戏逐题核对修正`,
+                      type: "warning",
+                    });
+                  }
                 } else {
                   addLog({
                     time: new Date().toLocaleTimeString(),
@@ -348,14 +362,28 @@ export function createTasksHangUp(deps) {
             }
           }
 
-          // 题库未命中的题目（盲选了默认答案A）：列出来方便对照游戏补题库
-          const missedQuestions =
-            tokenStore.gameData?.studyStatus?.missedQuestions || [];
           if (missedQuestions.length > 0) {
             addLog({
               time: new Date().toLocaleTimeString(),
               message: `${token.name} 本轮${missedQuestions.length}题题库未命中(已盲选A): ${missedQuestions.join(" | ")}`,
               type: "warning",
+            });
+          }
+
+          // 逐题应答明细：服务器对每次 study_answer 的回包，答错定位的依据。
+          // 回包字段结构未知，先原样输出跑一轮，确认字段后再精简为只列错题
+          const answerFeedback = getAnswerFeedback(tokenId);
+          if (answerFeedback.length > 0) {
+            const detail = answerFeedback
+              .map(
+                (f) =>
+                  `第${f.index}题「${f.question}」选${f.chose}${f.resp ? ` 回包=${JSON.stringify(f.resp)}` : " 无回包"}`,
+              )
+              .join(" | ");
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 逐题应答: ${detail}`,
+              type: "info",
             });
           }
         } else {
