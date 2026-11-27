@@ -6,6 +6,7 @@ import {
   findAnswer,
   getRunMissedQuestions,
   recordAnswerFeedback,
+  recordStudyServerPush,
 } from "@/utils/studyQuestionsFromJSON";
 
 export const StudyPlugin = ({ onSome, $emit }: EVM) => {
@@ -80,8 +81,27 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
         // 遍历题目并回答
         for (let i = 0; i < questionList.length; i++) {
           const question = questionList[i];
-          const questionText = question.question;
-          const questionId = question.id;
+          // 形状防御：题干字段若变更（11-21迁移包后服务端数据结构未重新抓包确认），
+          // 绝不能让整轮楔死在answering——13:16实测已答0/10挂满90s就是这个死法
+          // （旧代码questionText.substring在题干非字符串时TypeError，被外层catch静默吞掉）。
+          // 解析不出就记下原始结构、盲选A把轮走完
+          const questionText =
+            typeof question === "string"
+              ? question
+              : String(
+                  question?.question ??
+                    question?.title ??
+                    question?.content ??
+                    "",
+                );
+          const questionId = question?.id;
+          if (!questionText) {
+            gameLogger.error(
+              `题目${i + 1}无法解析出题干, 原始结构: ${JSON.stringify(question)}`,
+            );
+            // 塞进study推送记录桶，结算时UI日志可见，便于按真实字段修解析
+            recordStudyServerPush(tokenId, "question_parse_failed", question);
+          }
 
           gameLogger.debug(
             `题目 ${i + 1}: ${questionText.substring(0, 20)}...`,
@@ -99,10 +119,9 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
             gameLogger.debug(`找到答案: ${answer}`);
           }
 
-          // 发送答案：发完就忘，不在循环里 await 逐题回包——曾试过等回包定位错题，
-          // 但定时调度跑在后台窗口，浏览器节流让超时定时器拖到几十秒，整轮卡死
-          // 超 90s 轮询上限（2026-11-28 线上回归）。逐题对错改由 events/index.ts 的
-          // $any 兜底被动记录（recordStudyServerPush），零新增等待
+          // 发送答案：发完就忘，不在循环里 await 逐题回包（等回包会让定时调度在
+          // 后台窗口多挂一个超时定时器，且答案死活拿不到）。逐题对错改由
+          // events/index.ts 的 $any 兜底被动记录（recordStudyServerPush），零新增等待
           try {
             client?.send("study_answer", {
               id: studyId,
@@ -137,6 +156,14 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
         $emit.emit("I-study-week-forward", data);
       } catch (error) {
         gameLogger.error("处理学习答题响应失败:", error);
+        // 失败显式落状态：轮询立即感知并带出原因，而不是把共享状态楔死在
+        // answering让批量任务干等90秒（13:16线上实测的死法）
+        gameData.value.studyStatus = {
+          ...gameData.value.studyStatus,
+          status: "failed",
+          lastError: String(error?.message ?? error),
+          timestamp: Date.now(),
+        };
       }
     },
   );

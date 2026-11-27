@@ -298,6 +298,17 @@ export function createTasksHangUp(deps) {
             break;
           }
 
+          // study.ts 外层catch把异常落成failed：立即终止等待并带出原因，
+          // 不再干等满90秒（此前异常被静默吞掉，状态楔死在answering）
+          if (status.status === "failed") {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 答题循环异常终止: ${status.lastError || "未知错误"}`,
+              type: "error",
+            });
+            break;
+          }
+
           // 进度打点：每10秒报一次已答题数。answeredCount 只在 study.ts 答题循环里推进，
           // 卡0=循环没跑起来，推进慢=页面被后台节流，卡满=完成链路断了——
           // 超时日志要能区分这三种情况，否则90秒静默无从排查
