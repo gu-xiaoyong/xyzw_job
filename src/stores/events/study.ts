@@ -14,7 +14,9 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
     ["study", "studyresp", "study_startgame", "study_startgameresp"],
     async (data: XyzwSession) => {
       gameLogger.verbose(`收到学习答题事件: ${data.tokenId}`, data);
-      const { body, gameData, client } = data;
+      // tokenId 必须解构：beginQuestionRun/findAnswer/台账/推送记录都按账号分桶
+      // （25489e2曾漏解构导致ReferenceError楔死整轮答题，13:32线上实锤）
+      const { body, gameData, client, tokenId } = data;
       if (!body) {
         return;
       }
@@ -81,10 +83,9 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
         // 遍历题目并回答
         for (let i = 0; i < questionList.length; i++) {
           const question = questionList[i];
-          // 形状防御：题干字段若变更（11-21迁移包后服务端数据结构未重新抓包确认），
-          // 绝不能让整轮楔死在answering——13:16实测已答0/10挂满90s就是这个死法
-          // （旧代码questionText.substring在题干非字符串时TypeError，被外层catch静默吞掉）。
-          // 解析不出就记下原始结构、盲选A把轮走完
+          // 形状防御：题干字段若变更（11-21迁移包后服务端数据结构未重新抓包确认）
+          // 也绝不能让整轮楔死在answering——解析不出就记下原始结构、盲选A把轮走完。
+          // （13:32实锢单一真凶是tokenId未解构，此处仍是同类"异常静默吞掉"的隐患点）
           const questionText =
             typeof question === "string"
               ? question
@@ -158,10 +159,11 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
         gameLogger.error("处理学习答题响应失败:", error);
         // 失败显式落状态：轮询立即感知并带出原因，而不是把共享状态楔死在
         // answering让批量任务干等90秒（13:16线上实测的死法）
+        const errAny = error as Error;
         gameData.value.studyStatus = {
           ...gameData.value.studyStatus,
           status: "failed",
-          lastError: String(error?.message ?? error),
+          lastError: String(errAny?.message ?? error),
           timestamp: Date.now(),
         };
       }

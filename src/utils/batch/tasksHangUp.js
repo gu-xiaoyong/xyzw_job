@@ -270,6 +270,7 @@ export function createTasksHangUp(deps) {
         // Wait for completion
         let maxWait = 90;
         let completed = false;
+        let failedWithReason = false;
         let lastStatus = "";
         let progressTick = 0;
 
@@ -301,6 +302,7 @@ export function createTasksHangUp(deps) {
           // study.ts 外层catch把异常落成failed：立即终止等待并带出原因，
           // 不再干等满90秒（此前异常被静默吞掉，状态楔死在answering）
           if (status.status === "failed") {
+            failedWithReason = true;
             addLog({
               time: new Date().toLocaleTimeString(),
               message: `${token.name} 答题循环异常终止: ${status.lastError || "未知错误"}`,
@@ -435,6 +437,9 @@ export function createTasksHangUp(deps) {
               message: `${token.name} 已停止`,
               type: "warning",
             });
+          } else if (failedWithReason) {
+            // 原因已由"答题循环异常终止"行带出，只落状态不重复打超时行
+            tokenStatus.value[tokenId] = "failed";
           } else {
             tokenStatus.value[tokenId] = "failed";
             const stuck = tokenStore.gameData.studyStatus;
