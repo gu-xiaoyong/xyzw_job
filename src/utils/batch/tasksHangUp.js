@@ -271,6 +271,7 @@ export function createTasksHangUp(deps) {
         let maxWait = 90;
         let completed = false;
         let lastStatus = "";
+        let progressTick = 0;
 
         while (maxWait > 0 && !shouldStop.value) {
           const status = tokenStore.gameData.studyStatus;
@@ -295,6 +296,19 @@ export function createTasksHangUp(deps) {
           if (status.status === "completed") {
             completed = true;
             break;
+          }
+
+          // 进度打点：每10秒报一次已答题数。answeredCount 只在 study.ts 答题循环里推进，
+          // 卡0=循环没跑起来，推进慢=页面被后台节流，卡满=完成链路断了——
+          // 超时日志要能区分这三种情况，否则90秒静默无从排查
+          progressTick++;
+          if (progressTick % 10 === 0 && status.status) {
+            const answered = Number(status.answeredCount) || 0;
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 答题中(${90 - maxWait}s): 已答${answered}/${status.questionCount ?? "?"}题, 状态:${status.status}`,
+              type: "info",
+            });
           }
 
           await new Promise((r) => setTimeout(r, 1000));
@@ -412,9 +426,10 @@ export function createTasksHangUp(deps) {
             });
           } else {
             tokenStatus.value[tokenId] = "failed";
+            const stuck = tokenStore.gameData.studyStatus;
             addLog({
               time: new Date().toLocaleTimeString(),
-              message: `${token.name} 答题超时或未开始`,
+              message: `${token.name} 答题超时或未开始 (轮询90s, 最后状态: 已答${Number(stuck?.answeredCount) || 0}/${stuck?.questionCount ?? "?"}题, status=${stuck?.status || "无"})`,
               type: "error",
             });
           }
