@@ -1,6 +1,7 @@
 import type { XyzwWebSocketClient } from "@/utils/xyzwWebSocket";
 import { EventEmitter } from "event-emitter3";
 import { gameLogger } from "@/utils/logger";
+import { recordStudyServerPush } from "@/utils/studyQuestionsFromJSON";
 
 import { AckPlugin } from "./ack.ts";
 import { ChatPlugin } from "./chat.ts";
@@ -13,7 +14,23 @@ import { TowerPlugin } from "./tower.ts";
 
 export const $emit = new EventEmitter();
 export const events: Set<string> = new Set<string>();
+// 答题循环自身处理的 study 事件（其余 study_* 推送视为逐题应答/领奖回包，被动记录）
+const STUDY_HANDLED_CMDS = new Set([
+  "study",
+  "studyresp",
+  "study_startgame",
+  "study_startgameresp",
+]);
 $emit.on("$any", (cmd: string, data: XyzwSession) => {
+  // study 相关的未处理推送被动抓包：答题提交台账在 studyQuestionsFromJSON 按
+  // tokenId 分桶，结算时由批量任务对照打印，用于定位答错的题（旁观记录，零等待）
+  if (
+    typeof cmd === "string" &&
+    cmd.startsWith("study") &&
+    !STUDY_HANDLED_CMDS.has(cmd)
+  ) {
+    recordStudyServerPush(data.tokenId, cmd, data.body);
+  }
   gameLogger.warn(`收到未处理事件: ${cmd} TokenID: ${data.tokenId}`, data);
 });
 

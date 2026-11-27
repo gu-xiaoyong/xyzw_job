@@ -168,7 +168,7 @@ export function createTasksHangUp(deps) {
     });
 
     // Preload questions
-    const { preloadQuestions, getAnswerFeedback } =
+    const { preloadQuestions, getStudyServerPushes, getAnswerFeedback } =
       await import("@/utils/studyQuestionsFromJSON.js");
     addLog({
       time: new Date().toLocaleTimeString(),
@@ -370,19 +370,36 @@ export function createTasksHangUp(deps) {
             });
           }
 
-          // 逐题应答明细：服务器对每次 study_answer 的回包，答错定位的依据。
-          // 回包字段结构未知，先原样输出跑一轮，确认字段后再精简为只列错题
-          const answerFeedback = getAnswerFeedback(tokenId);
-          if (answerFeedback.length > 0) {
-            const detail = answerFeedback
-              .map(
-                (f) =>
-                  `第${f.index}题「${f.question}」选${f.chose}${f.resp ? ` 回包=${JSON.stringify(f.resp)}` : " 无回包"}`,
-              )
+          // 服务器 study 推送（被动抓包自 $any 兜底）+ 本轮提交台账：答错定位依据。
+          // 推送字段结构未知，先原样输出跑一轮，确认字段后再精简为只列错题
+          const pushes = getStudyServerPushes(tokenId);
+          if (pushes.length > 0) {
+            // 台账题号→题干/所选项，推送体里若带 questionId/id 则对照标注
+            const ledger = new Map(
+              getAnswerFeedback(tokenId).map((f) => [String(f.id), f]),
+            );
+            const detail = pushes
+              .map((p) => {
+                const qid = String(
+                  p.body?.questionId ?? p.body?.id ?? p.body?.questionid ?? "",
+                );
+                const hit = ledger.get(qid);
+                const q =
+                  hit && qid && qid !== "undefined"
+                    ? ` (第${hit.index}题「${hit.question}」选${hit.chose})`
+                    : "";
+                return `${p.cmd} ${JSON.stringify(p.body)}${q}`;
+              })
               .join(" | ");
             addLog({
               time: new Date().toLocaleTimeString(),
-              message: `${token.name} 逐题应答: ${detail}`,
+              message: `${token.name} study推送: ${detail}`,
+              type: "info",
+            });
+          } else {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 本轮未捕获到study相关推送(服务器不发逐题对错，答错只能靠总数差值定位)`,
               type: "info",
             });
           }

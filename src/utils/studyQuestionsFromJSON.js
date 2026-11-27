@@ -73,12 +73,14 @@ const unknownQuestions = new Set();
 // 本轮答题数据按 tokenId 分桶：批量答题是多账号并发，共用一份状态会串号
 // （此前全局单 Set 在并发时会被别的账号 beginQuestionRun 清掉，未命中记录互相污染）
 const runMissedQuestions = new Map(); // tokenId -> Set<string>
-const answerFeedback = new Map(); // tokenId -> Array<{index, id, question, chose, resp}>
+const answerFeedback = new Map(); // tokenId -> Array<{index, id, question, chose}>
+const serverPushes = new Map(); // tokenId -> Array<{cmd, body}>
 
-/** 开始一轮新的答题：清空该账号的本轮未命中与逐题应答记录 */
+/** 开始一轮新的答题：清空该账号的本轮未命中、提交台账与服务器推送记录 */
 export function beginQuestionRun(tokenId) {
   runMissedQuestions.set(tokenId, new Set());
   answerFeedback.set(tokenId, []);
+  serverPushes.set(tokenId, []);
 }
 
 /** 获取本轮答题中题库未命中的题目列表 */
@@ -86,9 +88,28 @@ export function getRunMissedQuestions(tokenId) {
   return [...(runMissedQuestions.get(tokenId) || [])];
 }
 
-/** 获取本轮逐题应答记录（服务器对每次 study_answer 的回包，用于定位答错的题） */
+/** 获取本轮提交台账（每题题干与所选项，用于和服务器推送对照） */
 export function getAnswerFeedback(tokenId) {
   return answerFeedback.get(tokenId) || [];
+}
+
+/** 记录一次逐题提交台账（答题循环里同步调用，不等待任何回包） */
+export function recordAnswerFeedback(tokenId, entry) {
+  answerFeedback.get(tokenId)?.push(entry);
+}
+
+/**
+ * 被动记录服务器 study 相关推送（events/index.ts 的 $any 兜底调用）。
+ * study_answer 逐题对错若服务器有推送，会落在这里——不发送任何额外请求、
+ * 不新增等待，纯旁观记录，定位答错题的依据
+ */
+export function recordStudyServerPush(tokenId, cmd, body) {
+  serverPushes.get(tokenId)?.push({ cmd, body });
+}
+
+/** 获取本轮捕获的服务器 study 推送列表 */
+export function getStudyServerPushes(tokenId) {
+  return serverPushes.get(tokenId) || [];
 }
 
 /** 记录一次未命中（全局收集 + 本轮收集，用于补充题库与 UI 展示） */
@@ -98,11 +119,6 @@ function recordMissedQuestion(question, tokenId) {
   if (tokenId !== undefined) {
     runMissedQuestions.get(tokenId)?.add(text);
   }
-}
-
-/** 记录一次逐题应答 */
-export function recordAnswerFeedback(tokenId, entry) {
-  answerFeedback.get(tokenId)?.push(entry);
 }
 
 // 否定词守卫：一侧含否定词而另一侧不含时，极可能是「是/不是」类措辞相反的变体题。

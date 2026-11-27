@@ -77,10 +77,6 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
       try {
         // 开始新一轮答题：清空本轮题库未命中记录，答完后写入 studyStatus 供 UI 展示
         beginQuestionRun(tokenId);
-        // 服务器对 study_answer 是否逐题回包未知：先按有回包试收（2s 超时），
-        // 首次超时即判定不回包，后续回退为发完就忘，避免整轮白等 10 次超时。
-        // 答错定位依赖这些回包：超时=拿不到逐题对错，只能靠总数差值
-        let expectAnswerReply = true;
         // 遍历题目并回答
         for (let i = 0; i < questionList.length; i++) {
           const question = questionList[i];
@@ -103,44 +99,27 @@ export const StudyPlugin = ({ onSome, $emit }: EVM) => {
             gameLogger.debug(`找到答案: ${answer}`);
           }
 
-          // 发送答案：优先等逐题回包；超时/断连则本题不再重发（超时≠未送达，
-          // 重发可能重复提交），后续题目直接发完就忘
-          let answerResp: any = null;
-          if (expectAnswerReply) {
-            try {
-              answerResp = await client?.sendWithPromise(
-                "study_answer",
-                {
-                  id: studyId,
-                  option: [answer],
-                  questionId: [questionId],
-                },
-                2000,
-              );
-            } catch (error) {
-              expectAnswerReply = false;
-              gameLogger.debug(
-                `study_answer 逐题回包未收到，回退发完就忘`,
-                error,
-              );
-            }
-          } else {
+          // 发送答案：发完就忘，不在循环里 await 逐题回包——曾试过等回包定位错题，
+          // 但定时调度跑在后台窗口，浏览器节流让超时定时器拖到几十秒，整轮卡死
+          // 超 90s 轮询上限（2026-11-28 线上回归）。逐题对错改由 events/index.ts 的
+          // $any 兜底被动记录（recordStudyServerPush），零新增等待
+          try {
             client?.send("study_answer", {
               id: studyId,
               option: [answer],
               questionId: [questionId],
             });
+          } catch (error) {
+            gameLogger.error(`提交答案失败 (题目 ${i + 1}):`, error);
           }
+          // 记录本轮提交台账（题号→题干/所选项），供结算日志与服务器推送对照
           recordAnswerFeedback(tokenId, {
             index: i + 1,
             id: questionId,
             question: questionText,
             chose: answer,
-            resp: answerResp ?? null,
           });
-          gameLogger.verbose(
-            `已提交题目 ${i + 1} 的答案: ${answer}${answerResp ? " (有回包)" : ""}`,
-          );
+          gameLogger.verbose(`已提交题目 ${i + 1} 的答案: ${answer}`);
 
           // 更新已回答题目数量
           gameData.value.studyStatus.answeredCount = i + 1;

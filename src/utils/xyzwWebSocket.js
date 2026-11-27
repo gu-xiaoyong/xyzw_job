@@ -121,7 +121,6 @@ const RESPONSE_TO_COMMAND_MAP = {
   fight_calcleveltimeresp: "fight_calcleveltime",
   fight_levelresp: "fight_level",
   studyresp: "study_startgame",
-  study_answerresp: "study_answer",
   role_getroleinforesp: "role_getroleinfo",
   apex_getroleinforesp: "apex_getroleinfo",
   apex_getguesslistresp: "apex_getguesslist",
