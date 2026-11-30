@@ -17,6 +17,7 @@ export default antfu(
       "**/*.d.ts",
       "src/xyzw/**",
       "src/utils/apexStageMap.js",
+      "src/utils/legionScheduleMap.js",
       "src/utils/readable-xyzw-ws.js",
       // 游戏页注入脚本：刻意保持 ES5 风格适配 WebView，不参与风格检查
       "public/game/ws-trace.js",

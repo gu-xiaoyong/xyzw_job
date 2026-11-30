@@ -1065,10 +1065,9 @@ import {
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { dailySettingsDefaults } from "@/utils/dailyTaskState";
 import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
-
 import { toBase64Url } from "@/utils/encoding";
 import { uploadForRelayUrl } from "@/utils/fileRelay";
-
+import { legionScheduleMap } from "@/utils/legionScheduleMap";
 import { DEFAULT_WEIRD_TOWER_MAX_CLIMB } from "@/utils/towerClimbLimit.js";
 
 // Initialize token store, message service, and task runner
@@ -1224,62 +1223,65 @@ const isWeirdTowerActivityOpen = computed(() => {
   return true;
 });
 
-// 获取本月第四个周日的日期
-const getFourthSundayOfMonth = () => {
+/**
+ * 月赛（军团赛 legionWarType=2）日程。
+ *
+ * 月赛/青铜岛属于军团赛体系，不是逐鹿盐山（Apex）。赛程在 LegionScheduleConf
+ * 里逐季显式排期：legionWarType=1 是周六周赛，=2 是月赛（通常在月末周赛次日），
+ * 日期无法用「第 N 个周日」推算——2026-11 月赛是 11/29（当月第 5 个周日），
+ * 12 月是 12/27，2027-01 是 01/24（第 4 个周日），旧硬编码规则因此反复出错。
+ * 注意：ApexScheduleConf 里 stage=10 的决赛是另一套赛程，2026-11-29 恰好与
+ * 军团月赛同日，曾造成「月赛=Apex决赛」的误判（上游 PR #446 即基于此）。
+ */
+const warGuessSchedule = computed(() => {
   const now = new Date();
-  const year = now.getFullYear();
-  const month = now.getMonth();
+  const pad = (n) => String(n).padStart(2, "0");
+  const today = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`;
+  return (
+    Object.values(legionScheduleMap).find(
+      (item) => Number(item.legionWarType) === 2 && item.serverDate === today,
+    ) || null
+  );
+});
 
-  // 当月第一天
-  const firstDay = new Date(year, month, 1);
-  const dayOfWeek = firstDay.getDay(); // 0-6
-
-  // 计算第一个周日的日期 (1号是周日则为1，否则为 1 + 7 - dayOfWeek)
-  let firstSundayDate = 1 + ((7 - dayOfWeek) % 7);
-
-  // 仅针对2026年3月进行特殊处理
-  if (year === 2026 && month === 2 && dayOfWeek === 0) {
-    firstSundayDate = 8;
-  }
-
-  // 第四个周日 = 第一个周日 + 21天
-  return new Date(year, month, firstSundayDate + 21);
-};
+// 助威截止（当天秒数）：军团战 20:00 开打（LegionRankConstantConf.matchStartTime=20），
+// 助威/竞猜在开赛前 5 分钟（19:55）截止。
+const WAR_GUESS_CLOSE_SECONDS = 19 * 3600 + 55 * 60;
 
 const isWarGuessActivityOpen = computed(() => {
+  if (!warGuessSchedule.value) return false;
   const now = new Date();
-
-  // 手动修正：2026年3月1日开放
-  if (
-    now.getFullYear() === 2026 &&
-    now.getMonth() === 2 &&
-    now.getDate() === 1
-  ) {
-    const hour = now.getHours();
-    const minute = now.getMinutes();
-    if (hour < 19 || (hour === 19 && minute <= 55)) return true;
-  }
-
-  const fourthSunday = getFourthSundayOfMonth();
-
-  // 检查是否是今天
-  if (now.getDate() !== fourthSunday.getDate()) return false;
-
-  // 检查时间 00:00 - 19:55
-  const hour = now.getHours();
-  const minute = now.getMinutes();
-  if (hour > 19 || (hour === 19 && minute > 55)) return false;
-
-  return true;
+  const seconds =
+    now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  return seconds < WAR_GUESS_CLOSE_SECONDS;
 });
 
 const warGuessActivityTip = computed(() => {
   if (isWarGuessActivityOpen.value) return "";
 
-  const fourthSunday = getFourthSundayOfMonth();
-  const month = fourthSunday.getMonth() + 1;
-  const date = fourthSunday.getDate();
-  return `月赛助威仅在每月第四个周日 (${month}月${date}日) 00:00-19:55 开放`;
+  const close = WAR_GUESS_CLOSE_SECONDS;
+  const hh = String(Math.floor(close / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((close % 3600) / 60)).padStart(2, "0");
+
+  const schedule = warGuessSchedule.value;
+  if (schedule) {
+    return `月赛助威已截止（${schedule.serverDate} ${hh}:${mm}）`;
+  }
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const today = `${now.getFullYear()}/${pad(now.getMonth() + 1)}/${pad(now.getDate())}`;
+  const next = Object.values(legionScheduleMap)
+    .filter(
+      (item) =>
+        Number(item.legionWarType) === 2 &&
+        item.serverDate &&
+        String(item.serverDate) > today,
+    )
+    .sort((a, b) =>
+      String(a.serverDate).localeCompare(String(b.serverDate)),
+    )[0];
+  if (!next) return "当前没有月赛排期，暂时无法助威";
+  return `月赛助威仅在月赛日 ${next.serverDate} ${hh}:${mm} 前开放`;
 });
 
 const selectedTokens = ref([]);

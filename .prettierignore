@@ -7,6 +7,7 @@ xyzw_data/
 **/*.d.ts
 src/xyzw/
 src/utils/apexStageMap.js
+src/utils/legionScheduleMap.js
 src/utils/readable-xyzw-ws.js
 public/game/**
 !public/game/multi-game-storage-bridge.js
