@@ -280,7 +280,6 @@ import {
   nextTick,
   onBeforeUnmount,
   onMounted,
-  reactive,
   ref,
   watch,
 } from "vue";
@@ -292,6 +291,17 @@ import {
   startBgTicker,
   stopAudioKeepAlive,
 } from "@/utils/bgTicker";
+import {
+  autoContinue,
+  logs,
+  maxRetries,
+  runningStates,
+  selectedGroupIds,
+  selectedTokenIds,
+  torchItemId,
+  torchQuantity,
+  torchRunning,
+} from "@/utils/pushingState";
 import { BOSS_NAMES } from "./boss_names.js";
 
 const MAX_LOGS = 2000;
@@ -302,26 +312,16 @@ const TORCH_REFRESH_INTERVAL = 30000;
 const message = useMessage();
 const tokenStore = useTokenStore();
 
-const selectedTokenIds = ref([]);
-
 /** 当前勾选的账号对象（传给后台推关） */
 const selectedTokens = computed(() =>
   (tokenStore.gameTokens || []).filter((token) =>
     selectedTokenIds.value.includes(token.id),
   ),
 );
-const selectedGroupIds = ref([]);
 const searchKeyword = ref("");
-const autoContinue = ref(true);
-const maxRetries = ref(999999);
 const autoScroll = ref(true);
 const onlyErrors = ref(false);
 const logsContainer = ref(null);
-const logs = ref([]);
-const runningStates = reactive({});
-const torchRunning = ref(false);
-const torchItemId = ref(1008);
-const torchQuantity = ref(150);
 const logFilterTokenId = ref(null);
 // 倒计时刷新（用于火把时间），每秒更新一次显示
 const tickNow = ref(Date.now());
@@ -395,6 +395,13 @@ const hasAnyRunning = computed(() => {
     (state) => state?.running && !state.stopFlag,
   );
 });
+
+/** 运行时判断（不依赖组件 computed）：组件卸载后异步循环仍可继续使用 */
+function hasRunningStates() {
+  return Object.values(runningStates).some(
+    (state) => state?.running && !state.stopFlag,
+  );
+}
 
 function getTorchLabel(state) {
   if (!state) return "火把 无";
@@ -487,7 +494,7 @@ watch(
 );
 
 function getToken(tokenId) {
-  return tokens.value.find((token) => token.id === tokenId);
+  return (tokenStore.gameTokens || []).find((token) => token.id === tokenId);
 }
 
 function getTokenName(tokenId) {
@@ -1312,6 +1319,8 @@ async function startOne(tokenId) {
     if (state) {
       state.running = false;
       state.countdown = 0;
+      // 所有账号都停了就关掉静音音频，避免一直占着音频输出
+      if (!hasRunningStates()) stopAudioKeepAlive();
       const elapsed = Math.round((Date.now() - state.startTime) / 1000);
       addLog(
         tokenId,
@@ -1443,16 +1452,9 @@ onBeforeUnmount(() => {
     clearInterval(tickTimer);
     tickTimer = null;
   }
-  // 离开页面就停掉静音音频，避免一直占着音频输出
-  stopAudioKeepAlive();
-  Object.values(runningStates).forEach((state) => {
-    if (state?.running) {
-      state.stopFlag = true;
-      try {
-        tokenStore.closeWebSocketConnection(state.tokenId);
-      } catch {}
-    }
-  });
+  // 站内切到其它页签时组件会卸载，但推图循环必须继续跑（状态在 pushingState 里）。
+  // 只有确实没有运行中的任务时才关闭静音音频，避免一直占着音频输出。
+  if (!hasRunningStates()) stopAudioKeepAlive();
 });
 </script>
 
