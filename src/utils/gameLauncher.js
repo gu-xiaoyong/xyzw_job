@@ -136,7 +136,10 @@ function isFailure(value) {
 export function buildMultiGameFrameSrc(baseUrl, session) {
   const scope = encodeURIComponent(session.scopeId);
   const tokenId = encodeURIComponent(session.tokenId);
-  return `${normalizeBaseUrl(baseUrl)}game/multi-game.html?scope=${scope}&bin_id=${tokenId}`;
+  // PR #452 升级暴风引擎后删除了旧 multi-game.html；多账号入口由
+  // game/index.html?scope=bin_id 接管（local-bootstrap.js 安装存储隔离桥，
+  // 并上报同一套 {channel:"multi-game", version:1, type:"ready"/"fatal"} 协议）。
+  return `${normalizeBaseUrl(baseUrl)}game/index.html?scope=${scope}&bin_id=${tokenId}`;
 }
 
 export function resolveMultiGameFrameMessage({
@@ -228,7 +231,6 @@ export async function launchSingleGame({
 
   return { ok: true, byteLength: binData.byteLength };
 }
-
 
 export function readActiveMultiGameLaunch(storage) {
   try {

@@ -1,179 +1,76 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import vm from "node:vm";
 
-const multiGameHtml = await readFile(
-  new URL("../public/game/multi-game.html", import.meta.url),
+const indexHtml = await readFile(
+  new URL("../public/game/index.html", import.meta.url),
   "utf8",
-).catch(() => "");
-const bootstrapScript = [
-  ...multiGameHtml.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g),
-]
-  .map((match) => match[1])
-  .find((script) => script.includes("loadMultiGameRuntime"));
-const expectedRuntimeFiles = [
-  "patch.decrypted_readable.js",
-  "src/settings.da7ef.js",
-  "game-defines.a175e.js",
+);
+const localBootstrap = await readFile(
+  new URL("../public/game/local-bootstrap.js", import.meta.url),
+  "utf8",
+);
+
+// PR #452 暴风引擎：旧 multi-game.html 及旧引擎脚本已删除，多账号入口统一为
+// game/index.html?scope=…&bin_id=…（gameLauncher.buildMultiGameFrameSrc 生成，
+// local-bootstrap.js 负责种子读取、存储隔离与 ready/fatal 上报）。
+// 本测试守住本地定制与新机制的集成契约。
+
+// PR #452 删除的旧引擎文件：新入口若再引用即白屏，逐个列为禁区。
+const removedRuntimeFiles = [
   "main.2a00e.js",
   "cocos2d-js-min.a5841.js",
-  "xh.js",
-  "tiantiankaixin.3.8.2.js",
-  "sh1.js",
+  "game-defines.a175e.js",
+  "patch.decrypted_readable.js",
   "diagnose_require.js",
+  "sh1.readable.js",
+  "src/settings.da7ef.js",
+  "style-mobile.1777a.css",
+  "multi-game.html",
 ];
 
-function executeBootstrap(boot) {
-  const messages = [];
-  const loadedScripts = [];
-  const splash = { style: {}, textContent: "" };
-  const binToolClasses = new Set();
-  const binTool = {
-    classList: {
-      add(...names) {
-        names.forEach((name) => binToolClasses.add(name));
-      },
-      contains(name) {
-        return binToolClasses.has(name);
-      },
-    },
-  };
-  const minimizeBtn = {
-    clickCount: 0,
-    click() {
-      this.clickCount += 1;
-      binToolClasses.add("minimized");
-    },
-  };
-  const document = {
-    head: {
-      appendChild(script) {
-        loadedScripts.push(script.src);
-        queueMicrotask(() => script.onload());
-      },
-    },
-    createElement() {
-      return {};
-    },
-    getElementById(id) {
-      if (id === "splash") return splash;
-      if (id === "binTool") return binTool;
-      if (id === "minimizeBtn") return minimizeBtn;
-      return null;
-    },
-  };
-  const window = {
-    __MULTI_GAME_BRIDGE_READY__: {
-      scope: "mg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    },
-    boot() {
-      return boot([...loadedScripts], { binTool });
-    },
-    document,
-    location: { origin: "https://helper.example" },
-    parent: {
-      postMessage(payload, origin) {
-        messages.push({ payload, origin });
-      },
-    },
-  };
-  window.window = window;
+test("index.html bootstraps the storm engine without stale legacy references", () => {
+  const staticScriptSources = [
+    ...indexHtml.matchAll(/<script\s+src="([^"]+)"/g),
+  ].map((match) => match[1]);
 
-  vm.runInNewContext(bootstrapScript, {
-    document,
-    Error,
-    Promise,
-    queueMicrotask,
-    window,
-  });
-  return { binTool, loadedScripts, messages, minimizeBtn, splash, window };
-}
+  // ws-trace.js 是十殿实验台的报文录制脚本（只上报埋点，不执行游戏逻辑），必须最先加载
+  assert.equal(staticScriptSources[0], "ws-trace.js?v=4");
 
-const flushBootstrap = () => new Promise((resolve) => setImmediate(resolve));
+  for (const removed of removedRuntimeFiles) {
+    assert.ok(!indexHtml.includes(removed), `stale reference: ${removed}`);
+  }
 
-test("multi-game bootstrap gates every game runtime behind the storage bridge", () => {
-  assert.match(multiGameHtml, /src="multi-game-storage-bridge\.js"/);
-  assert.match(
-    multiGameHtml,
-    /if \(!window\.__MULTI_GAME_BRIDGE_READY__\) return;/,
+  // 新引擎引导链：存储桥 + 本地 H5 协议桩 + 会话门 + 引擎启动器
+  for (const required of [
+    "multi-game-storage-bridge.js",
+    "local-bootstrap.js",
+    "session-gate.js",
+    "boot-loader.js",
+  ]) {
+    assert.ok(indexHtml.includes(required), required);
+  }
+
+  // 本地辅助脚本：天天开心（沿用旧引擎时代的加载顺序，紧跟雪花之后）
+  assert.ok(
+    staticScriptSources.indexOf("tiantiankaixin.3.8.2.js") >
+      staticScriptSources.indexOf("./xh.js?v=20260810140000"),
+    "tiantiankaixin should load right after xh.js",
   );
 
-  const staticScriptSources = [
-    ...multiGameHtml.matchAll(/<script\s+src="([^"]+)"/g),
-  ].map((match) => match[1]);
-  // ws-trace.js 是十殿实验台的报文录制脚本（只上报埋点，不执行游戏逻辑）
-  assert.deepEqual(staticScriptSources, [
-    "ws-trace.js?v=4",
-    "multi-game-storage-bridge.js",
-  ]);
-
-  for (const runtimeFile of expectedRuntimeFiles) {
-    assert.ok(multiGameHtml.includes(`"${runtimeFile}"`), runtimeFile);
-  }
+  // 注入式浮动面板隐藏（helper 托管会话，?showTools=1 可临时恢复）
+  assert.match(indexHtml, /params\.get\("showTools"\) === "1"/);
+  assert.match(indexHtml, /#binTool,#binToast,#script-tool-toggle/);
 });
 
-test("multi-game bootstrap waits for boot completion before reporting ready", async () => {
-  let resolveBoot;
-  let scriptsAtBoot;
-  const { loadedScripts, messages } = executeBootstrap((scripts) => {
-    scriptsAtBoot = scripts;
-    return {
-      then(resolve) {
-        resolveBoot = resolve;
-      },
-    };
-  });
-
-  await flushBootstrap();
-  assert.equal(typeof resolveBoot, "function");
-  assert.deepEqual(loadedScripts, expectedRuntimeFiles);
-  assert.deepEqual(scriptsAtBoot, expectedRuntimeFiles);
-  assert.deepEqual(messages, []);
-
-  resolveBoot();
-  await flushBootstrap();
-  assert.equal(messages.length, 1);
-  assert.deepEqual(JSON.parse(JSON.stringify(messages[0])), {
-    payload: {
-      channel: "multi-game",
-      version: 1,
-      type: "ready",
-      scope: "mg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    },
-    origin: "https://helper.example",
-  });
-});
-
-test("multi-game bootstrap uses the native button to minimize the account tool", async () => {
-  let minimizedAtBoot = false;
-  const { binTool, minimizeBtn } = executeBootstrap((_scripts, state) => {
-    minimizedAtBoot = state.binTool.classList.contains("minimized");
-    return Promise.resolve();
-  });
-
-  await flushBootstrap();
-
-  assert.equal(minimizeBtn.clickCount, 1);
-  assert.equal(minimizedAtBoot, true);
-  assert.equal(binTool.classList.contains("minimized"), true);
-});
-
-test("multi-game bootstrap reports boot rejection as fatal", async () => {
-  let rejectBoot;
-  const { messages, splash } = executeBootstrap(() => ({
-    then(_resolve, reject) {
-      rejectBoot = reject;
-    },
-  }));
-
-  await flushBootstrap();
-  assert.equal(typeof rejectBoot, "function");
-  rejectBoot(new Error("bundle versions unavailable"));
-  await flushBootstrap();
-
-  assert.equal(splash.textContent, "游戏资源加载失败");
-  assert.equal(messages.length, 1);
-  assert.equal(messages[0].payload.type, "fatal");
-  assert.equal(messages[0].payload.code, "runtime-load-failed");
+test("local-bootstrap keeps the multi-game iframe contract used by gameLauncher", () => {
+  // 种子读取沿用 multi-game:{scope}: 前缀（gameLauncher 落种子的同一协议）
+  assert.match(localBootstrap, /`multi-game:\$\{scope\}:`/);
+  // 就绪/失败上报与 gameLauncher.resolveMultiGameFrameMessage 的握手一致
+  assert.match(localBootstrap, /channel: "multi-game"/);
+  assert.match(localBootstrap, /version: 1/);
+  assert.match(localBootstrap, /postToParent\("ready"\)/);
+  assert.match(localBootstrap, /postToParent\("fatal"/);
+  // 旧版桥就绪旗标语义保留（GameMultiPlayer 与旧调试工具均依赖）
+  assert.match(localBootstrap, /__MULTI_GAME_BRIDGE_READY__/);
 });

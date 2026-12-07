@@ -11,8 +11,6 @@ src/utils/legionScheduleMap.js
 src/utils/readable-xyzw-ws.js
 public/game/**
 !public/game/multi-game-storage-bridge.js
-!public/game/diagnose_require.js
-!public/game/multi-game.html
 !public/game/index.html
 pnpm-lock.yaml
 **/*.md

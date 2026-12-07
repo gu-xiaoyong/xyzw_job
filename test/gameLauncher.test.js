@@ -69,7 +69,7 @@ test("buildMultiGameFrameSrc encodes scope and account without exposing token da
       scopeId: "mg-0123456789abcdef0123456789abcdef",
       tokenId: "account / 一号",
     }),
-    "/helper/game/multi-game.html?scope=mg-0123456789abcdef0123456789abcdef&bin_id=account%20%2F%20%E4%B8%80%E5%8F%B7",
+    "/helper/game/index.html?scope=mg-0123456789abcdef0123456789abcdef&bin_id=account%20%2F%20%E4%B8%80%E5%8F%B7",
   );
 });
 

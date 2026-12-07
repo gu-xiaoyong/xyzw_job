@@ -23,6 +23,8 @@ export default antfu(
       "public/game/ws-trace.js",
       "public/game/{assets,src}/**",
       "public/game/{cocos2d-*,game-defines.*,main.*,patch*,sh1*,xh.js}",
+      // PR #452 暴风引擎新增的启动/桥接脚本与内置增强脚本，均为上游打包产物
+      "public/game/{boot-loader.js,local-bootstrap.js,session-gate.js,viewport-sync.js,server-switch.js,runtime-patch.js,platform-mock.js,cocos-settings.js,enhancements/**,tiantiankaixin.*}",
       "**/*.md",
       "pnpm-lock.yaml",
     ],
