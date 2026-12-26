@@ -1044,13 +1044,18 @@ export function createTasksTower(deps) {
         // 自动解析活动ID（期数后缀无法本地推导，探测服务器获取）
         const send = (cmd, params, timeout) =>
           tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout);
-        const towerData = await resolveTowerActId(send);
+        let probeDiag = "";
+        const towerData = await resolveTowerActId(send, {
+          onProbeFail: (diag) => {
+            probeDiag = diag;
+          },
+        });
 
         // 检查活动是否有效
         if (!towerData) {
           addLog({
             time: new Date().toLocaleTimeString(),
-            message: `${token.name} 未探测到进行中的换皮闯关活动`,
+            message: `${token.name} 未探测到进行中的换皮闯关活动（主因: ${probeDiag || "无错误详情"}）`,
             type: "warning",
           });
           tokenStatus.value[tokenId] = "failed";

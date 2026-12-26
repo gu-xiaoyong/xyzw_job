@@ -42,13 +42,40 @@ export const extractTowerData = (res) => {
         ? res.towerData
         : null;
 
-  if (!data || !data.levelRewardMap || typeof data.levelRewardMap !== "object") {
+  if (
+    !data ||
+    !data.levelRewardMap ||
+    typeof data.levelRewardMap !== "object"
+  ) {
     return null;
   }
   return data;
 };
 
-const probeTowerActId = async (send, prefixes, suffixes, timeout) => {
+// 汇总一轮探测失败的代表性原因（取出现最多的错误码）：
+// 200160=活动未解锁/未初始化、400340/200400=限频、超时=网络或频控挂起——
+// 全部吞掉会让「未探测到进行中的换皮闯关活动」无从定位
+const summarizeProbeErrors = (errors) => {
+  const errKey = (err) => {
+    if (err?.code != null) return String(err.code);
+    const matched = /服务器错误: (\d+)/.exec(err?.message || "");
+    if (matched) return matched[1];
+    if (err?.message?.startsWith("请求超时")) return "超时";
+    return "未知";
+  };
+  const tally = new Map();
+  for (const err of errors) {
+    const key = errKey(err);
+    tally.set(key, (tally.get(key) || 0) + 1);
+  }
+  let best = null;
+  for (const [code, count] of tally) {
+    if (!best || count > best.count) best = { code, count };
+  }
+  return best ? `${best.code}×${best.count}/${errors.length}` : "无错误详情";
+};
+
+const probeTowerActId = async (send, prefixes, suffixes, timeout, onFail) => {
   const attempts = [];
   for (const prefix of prefixes) {
     for (const suffix of suffixes) {
@@ -70,7 +97,8 @@ const probeTowerActId = async (send, prefixes, suffixes, timeout) => {
   try {
     // 无效 actId 会 reject（服务端报错或超时），取首个有效响应
     return await Promise.any(attempts);
-  } catch {
+  } catch (aggregate) {
+    onFail?.(summarizeProbeErrors(aggregate?.errors || []));
     return null;
   }
 };
@@ -79,17 +107,32 @@ const probeTowerActId = async (send, prefixes, suffixes, timeout) => {
  * 自动解析当前换皮闯关活动ID：并行探测本周期（失败再退上周）周五前缀 × 后缀1-9，
  * 返回首个有效响应（其 actId 为服务器认定的真实活动ID）
  * @param {(cmd: string, params: object, timeout?: number) => Promise<any>} send
+ * @param {{timeout?: number, onProbeFail?: (diag: string) => void}} [options]
+ *   onProbeFail: 全部探测失败时回调，携带主因错误码汇总（如 "200160×18/18"）
  * @returns {Promise<object|null>} towers 数据（含真实 actId），全部探测失败返回 null
  */
-export const resolveTowerActId = async (send, { timeout = 2500 } = {}) => {
+export const resolveTowerActId = async (
+  send,
+  { timeout = 2500, onProbeFail } = {},
+) => {
   const thisWeek = getTowerActBase();
   const lastFriday = getCycleFriday(new Date());
   lastFriday.setDate(lastFriday.getDate() - 7);
   const lastWeek = formatYYMMDD(lastFriday);
   const suffixes = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-  const current = await probeTowerActId(send, [thisWeek], suffixes, timeout);
+  let lastDiag = null;
+  const probe = async (prefix) =>
+    probeTowerActId(send, [prefix], suffixes, timeout, (diag) => {
+      lastDiag = diag;
+    });
+
+  const current = await probe(thisWeek);
   if (current) return current;
 
-  return probeTowerActId(send, [lastWeek], suffixes, timeout);
+  const previous = await probe(lastWeek);
+  if (previous) return previous;
+
+  onProbeFail?.(lastDiag);
+  return null;
 };
