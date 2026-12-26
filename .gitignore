@@ -156,3 +156,9 @@ nul
 
 # Docker 部署环境变量（含密钥，勿入库）
 .env.docker
+
+# 桌面端打包产物（上游 desktop/ 打包方案；README 仍需入库）
+!desktop/README.md
+desktop/release/
+desktop/node_modules/
+public/accounts_backup.json

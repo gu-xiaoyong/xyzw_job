@@ -187,6 +187,7 @@ import {
 } from "@/utils/token";
 import { getTokenErrorMessage } from "@/utils/tokenLogin";
 
+const props = defineProps({ restoring: Boolean });
 const emit = defineEmits(["cancel", "ok", "lock"]);
 const tokenStore = useTokenStore();
 const message = useMessage();
@@ -198,7 +199,9 @@ const processListRef = ref(null);
 const isDragOver = ref(false);
 const isReading = ref(false);
 const isImporting = ref(false);
-const isBusy = computed(() => isReading.value || isImporting.value);
+const isBusy = computed(
+  () => props.restoring || isReading.value || isImporting.value,
+);
 const importForm = reactive({ name: "", server: "", wsUrl: "" });
 const roleList = ref([]);
 const progress = reactive({
@@ -651,3 +654,10 @@ onBeforeUnmount(() => {
   color: #fca5a5;
 }
 </style>
+
+<route lang="json">
+{
+  "name": "/TokenImport/singlebin",
+  "path": "/TokenImport/singlebin"
+}
+</route>

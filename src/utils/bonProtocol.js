@@ -539,6 +539,10 @@ export const bon = {
  *  实现在文件下方以 `extends ProtoMsg` 提供（需等 ProtoMsg 声明完成） */
 
 export class ProtoMsg {
+  get hint() {
+    return this._raw.hint;
+  }
+
   constructor(raw) {
     if (raw?.cmd) {
       raw.cmd = raw.cmd.toLowerCase();

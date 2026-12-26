@@ -128,6 +128,7 @@ const RESPONSE_TO_COMMAND_MAP = {
   apex_get64oppomapresp: "apex_get64oppomap",
   apex_getvotelistresp: "apex_getvotelist",
   apex_voteresp: "apex_vote",
+  apex_taskclaimresp: "apex_taskclaim",
   hero_recruitresp: "hero_recruit",
   friend_batchresp: "friend_batch",
   system_claimhanguprewardresp: "system_claimhangupreward",
@@ -151,6 +152,7 @@ const RESPONSE_TO_COMMAND_MAP = {
   store_getpurchaseresp: "store_getpurchase",
   store_setpurchaseresp: "store_setpurchase",
   store_getpurchasehistoryresp: "store_getpurchasehistory",
+  store_goodslistresp: "store_goodslist",
   system_getdatabundleverresp: "system_getdatabundlever",
   tower_claimrewardresp: "tower_claimreward",
   fight_starttowerresp: "fight_starttower",
@@ -236,6 +238,7 @@ const RESPONSE_TO_COMMAND_MAP = {
   matchteam_joinresp: "matchteam_join",
   matchteam_memberprepareresp: "matchteam_memberprepare",
   matchteam_getteaminforesp: "matchteam_getteaminfo",
+  matchteam_getroleteaminforesp: "matchteam_getroleteaminfo",
   matchteam_dismissresp: "matchteam_dismiss",
   matchteam_getrandteamlistresp: "matchteam_getrandteamlist",
   hero_calcpowerbyteamresp: "hero_calcpowerbyteam",
@@ -660,6 +663,9 @@ export function registerDefaultCommands(reg) {
 
     // 逐鹿盐山竞猜
     .register("apex_getroleinfo")
+    .register("apex_taskclaim")
+    .register("pkroom_getfightroominfo")
+    .register("pkroom_appoint")
     .register("apex_getguesslist", { scheduleId: 0, idx: 0 })
     .register("apex_guess", { teamId: "" })
     .register("apex_get64oppomap", { scheduleId: 0, groupId: 0 })
@@ -1532,6 +1538,10 @@ export class XyzwWebSocketClient {
 
     // 命令到响应的映射已提升为模块级常量 RESPONSE_TO_COMMAND_MAP
     // （热路径：每条未带 resp 的推送消息都会走到这里，避免每条消息重建 150 项对象）（支持一对一和一对多映射）
+    // 上游 fb2b08d/ce25971 新增的 apex_taskclaim/store_goodslist/matchteam_getroleteaminfo
+    // 已并入模块级常量表；bosstower_* 条目随宝库功能移除不再收录
+
+    // 获取原始命令名（支持一对一和一对多映射）
     // 使用小写进行映射匹配，兼容服务端大小写差异
     let originalCmds = RESPONSE_TO_COMMAND_MAP[respCmdKey];
     if (!originalCmds) {

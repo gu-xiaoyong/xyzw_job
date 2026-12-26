@@ -94,7 +94,7 @@ class RateLimiter {
   }
 }
 
-const authUserRateLimiter = new RateLimiter(20, 60000);
+const authUserRateLimiter = new RateLimiter(25, 60000);
 
 export const setAuthUserRateLimiterCallback = (
   callback: WaitCallback | null,

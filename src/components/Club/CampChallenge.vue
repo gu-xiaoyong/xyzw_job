@@ -474,7 +474,7 @@
                   >
                 </div>
                 <div class="region-summary">
-                  {{ positionsConfirmed ? "已布阵" : "已定位" }}
+                  {{ positionsConfirmed ? "已布阵" : "位置待核实" }}
                   <strong>{{ region.deployedCount }}/10</strong>
                   <span
                     >· 空位
@@ -507,7 +507,11 @@
                     @keydown.space.prevent="openDuelModal(item)"
                   >
                     <div class="card-header-bar">
-                      <span class="slot-badge">#{{ slot }} 据点</span>
+                      <span class="slot-badge"
+                        >{{ positionsConfirmed ? "据点" : "参考位置" }} #{{
+                          slot
+                        }}</span
+                      >
                       <div class="stamp-wrapper">
                         <span v-if="item.defeated" class="stamp stamp-defeated"
                           >💥 已攻破</span
@@ -605,7 +609,11 @@
                     :data-slot="slot"
                   >
                     <div class="card-header-bar">
-                      <span class="slot-badge">#{{ slot }} 据点</span>
+                      <span class="slot-badge"
+                        >{{ positionsConfirmed ? "据点" : "参考位置" }} #{{
+                          slot
+                        }}</span
+                      >
                     </div>
                     <div class="empty-slot-content">
                       <span aria-hidden="true" class="empty-slot-symbol">{{
@@ -1471,6 +1479,7 @@ import {
   CAMP_SLOT_COUNT,
   getAttendanceDate,
   getAttendanceMembers,
+  getCampDayRange,
 } from "@/utils/campChallengeView";
 import { copyText } from "@/utils/fileRelay";
 import {
@@ -2847,32 +2856,6 @@ const fetchCampChallengeData = async () => {
 };
 
 /**
- * 计算指定比赛日的当日时间窗口（本地时区当天 00:00 ~ 次日 00:00，毫秒）
- * 依据 club_getinfo 返回的 phase（周更新周期周一日期，如 "260907"）推算每个比赛日的具体日期，
- * 与 weeklyStats 中 oppoMap 比赛日期的推算方式保持一致。
- *
- * @param {number} day 比赛日星期编号 (周日=0, 周一=1 ...)
- * @returns {{startMs: number, endMs: number} | null} 当日毫秒时间窗口；phase 缺失时返回 null（不过滤）
- */
-const getMatchDayRange = (
-  day: number,
-): { startMs: number; endMs: number } | null => {
-  const phaseStr = String(rawClubData.value?.phase || "");
-  if (phaseStr.length !== 6) return null;
-  const y = 2000 + Number.parseInt(phaseStr.slice(0, 2), 10);
-  const m = Number.parseInt(phaseStr.slice(2, 4), 10) - 1;
-  const d = Number.parseInt(phaseStr.slice(4, 6), 10);
-  const offset = day >= 1 ? day - 1 : day + 6; // 周一为周期起点，周日跨到周末尾
-  const matchDt = new Date(y, m, d + offset);
-  const startMs = new Date(
-    matchDt.getFullYear(),
-    matchDt.getMonth(),
-    matchDt.getDate(),
-  ).getTime();
-  return { startMs, endMs: startMs + 24 * 60 * 60 * 1000 };
-};
-
-/**
  * 判断战报 created 时间戳是否落在指定比赛日的当日时间窗口内（秒级/毫秒级均兼容）
  * 服务器接口不按查询日过滤历史记录，客户端按窗口过滤，避免历史数据累计到当天统计。
  *
@@ -2881,7 +2864,7 @@ const getMatchDayRange = (
  * @returns {boolean} 是否属于该比赛日；phase 缺失时恒为 true（不过滤）
  */
 const isRecordInMatchDay = (ts: any, day: number): boolean => {
-  const range = getMatchDayRange(day);
+  const range = getCampDayRange(rawClubData.value?.phase, day);
   if (!range) return true;
   const n = Number(ts);
   const ms = n > 10000000000 ? n : n * 1000;

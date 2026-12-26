@@ -1,30 +1,33 @@
-# 依赖与构建产物
-node_modules
+# 白名单模式：只允许构建输入进入 Docker 上下文（上游 #438 方案）。
+# 凭据/本地数据/密钥文件天然隔离，不会被打进镜像层。
+
+**
+!package.json
+!pnpm-lock.yaml
+!index.html
+!tsconfig*.json
+!vite.config.js
+!uno.config.ts
+!worker.js
+!src/
+!src/**
+!public/
+!public/**
+!docker/
+!docker/Dockerfile.api
+!docker/Dockerfile.web
+!docker/nginx.conf.template
+!render-backend/
+!render-backend/package.json
+!render-backend/server.js
+!render-backend/lib/
+!render-backend/lib/*.js
+
+# 即使在白名单目录里，这些敏感文件也一律排除
+**/.env*
+**/*.bin
+**/*.token
+**/accounts_backup.json
+**/xyzw_data
 **/node_modules
-dist
-
-# 版本库与本地数据
-.git
-.gitignore
-scratch
-xyzw_data
-_patched
-*.md
-
-# 敏感文件：绝不进镜像（.env.docker 由 compose env_file 注入，不需要打进上下文）
-.env
-.env.local
-.env.*.local
-*.bin
-
-# 编辑器与系统文件
-.vscode
-.idea
-.DS_Store
-Thumbs.db
-
-# 临时与测试产物
-*.log
-/tmp
-coverage
-.env.docker
+**/*.log

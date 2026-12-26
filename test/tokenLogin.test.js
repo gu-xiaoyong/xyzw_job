@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { computed, ref, watch } from "vue";
 import { prepareBinToken, saveBinToken } from "../src/utils/binTokenImport.js";
+import { ProtoMsg } from "../src/utils/bonProtocol.js";
 import {
   getAuthUserData,
   getTokenErrorMessage,
@@ -138,7 +139,14 @@ test("BIN authentication failure produces no pending token", async () => {
 
 test("confirmed BIN updates keep the account ID, groups and unrelated metadata", async () => {
   const role = await prepareBinToken(file(), options(), dependencies());
-  const old = { id: role.id, remark: "keep", createdAt: "original" };
+  const old = {
+    id: role.id,
+    name: "My role",
+    server: "17",
+    wsUrl: "wss://example.invalid",
+    remark: "keep",
+    createdAt: "original",
+  };
   const groups = [{ tokenIds: [old.id] }];
   const store = {
     gameTokens: [old],
@@ -160,6 +168,9 @@ test("confirmed BIN updates keep the account ID, groups and unrelated metadata",
     "updated",
   );
   assert.equal(old.remark, "keep");
+  assert.equal(old.name, "My role");
+  assert.equal(old.server, "17");
+  assert.equal(old.wsUrl, "wss://example.invalid");
   assert.equal(old.createdAt, "original");
   assert.equal(groups[0].tokenIds[0], old.id);
   assert.equal(old.binData, undefined);
@@ -227,6 +238,7 @@ async function createStore() {
     },
     {
       atob,
+      WebSocket: { CLOSED: 3 },
       window: {
         location: { href: "http://localhost/tokens" },
         addEventListener() {},
@@ -351,4 +363,83 @@ test("gameplay errors after login do not mark valid credentials as expired", asy
   client.receive({ cmd: "task_claimresp", code: 700010, error: "任务未完成" });
   assert.equal(store.wsConnections.value[token.id].authenticated, true);
   assert.equal(store.wsConnections.value[token.id].lastError, null);
+});
+
+test("cancelling before or after socket open allows a new login immediately", async () => {
+  for (const opened of [false, true]) {
+    const { store, token, timers } = await createStore();
+    const first = await store.createWebSocketConnection(token.id, token.token);
+    if (opened) first.onConnect();
+    await store.closeWebSocketConnection(token.id);
+    await Promise.resolve();
+    assert.equal(timers.size, 0);
+    assert.equal(store.devTools.showConnectionLocks().length, 0);
+    assert.equal(store.getWebSocketStatus(token.id), "disconnected");
+    const second = await store.createWebSocketConnection(token.id, token.token);
+    assert.notEqual(first, second);
+    assert.equal(timers.size, 1);
+  }
+});
+test("unrelated business errors before login do not disconnect the socket", async () => {
+  const { store, token } = await createStore();
+  const client = await store.createWebSocketConnection(token.id, token.token);
+  client.onConnect();
+  client.receive({ cmd: "task_claimresp", code: 200400, error: "操作频繁" });
+  assert.ok(!client.closed);
+  client.receive({
+    cmd: "role_getroleinforesp",
+    code: "0",
+    getData: () => ({ role: {} }),
+  });
+  assert.equal(store.wsConnections.value[token.id].authenticated, true);
+});
+test("a reconnected socket must authenticate again within its own timeout", async () => {
+  const { store, token, timers } = await createStore();
+  const client = await store.createWebSocketConnection(token.id, token.token);
+  client.onConnect();
+  client.receive({
+    cmd: "role_getroleinforesp",
+    getData: () => ({ role: {} }),
+  });
+  await client.onDisconnect({ code: 1006 });
+  client.onConnect();
+  assert.equal(timers.size, 1);
+  assert.equal(store.wsConnections.value[token.id].authenticated, false);
+  assert.equal(store.wsConnections.value[token.id].lastError, null);
+  [...timers.values()][0]();
+  assert.equal(client.closed, true);
+});
+test("ordinary protocol login failures expose server hints", async () => {
+  const { store, token } = await createStore();
+  const client = await store.createWebSocketConnection(token.id, token.token);
+  client.onConnect();
+  client.receive(
+    new ProtoMsg({
+      cmd: "role_getroleinforesp",
+      code: 200250,
+      hint: "check token error",
+    }),
+  );
+  assert.equal(
+    store.wsConnections.value[token.id].lastError.rawMessage,
+    "check token error",
+  );
+  assert.equal(client.closed, true);
+});
+
+test("a stale batch cannot replace or close a newer connection", async () => {
+  const { store, token } = await createStore();
+  const first = await store.createWebSocketConnection(token.id, token.token);
+  first.onConnect();
+  const stale = store.wsConnections.value[token.id];
+  await store.closeWebSocketConnection(token.id, stale);
+  const next = await store.createWebSocketConnection(token.id, token.token);
+  next.onConnect();
+  await store.closeWebSocketConnection(token.id, stale);
+  assert.equal(
+    await store.createWebSocketConnection(token.id, token.token, null, stale),
+    null,
+  );
+  assert.ok(!next.closed);
+  assert.equal(store.getWebSocketStatus(token.id), "connected");
 });

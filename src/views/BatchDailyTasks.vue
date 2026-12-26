@@ -505,6 +505,18 @@
                 >
                   竞猜奖励领取
                 </n-button>
+                <n-button
+                  size="small"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  @click="batchAppointPkRoom"
+                  >预约当前赛事</n-button
+                >
+                <n-button
+                  size="small"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  @click="batchApexClaimTasks"
+                  >领取赛事奖励</n-button
+                >
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="weirdTower" tab="怪异塔">
@@ -1062,6 +1074,7 @@ import {
   defaultBlackMarketPurchaseList,
   normalizeBlackMarketPurchaseList,
 } from "@/utils/batch/blackMarketConfig";
+import { createEventTasks } from "@/utils/batch/tasksEvents";
 import { DailyTaskRunner } from "@/utils/dailyTaskRunner";
 import { dailySettingsDefaults } from "@/utils/dailyTaskState";
 import { goldItemsConfig, merchantConfig } from "@/utils/dreamConstants";
@@ -3288,6 +3301,7 @@ const createTaskDeps = () => ({
   isRunning,
   shouldStop,
   ensureConnection,
+  waitForConnectionSlot,
   releaseConnectionSlot,
   connectionQueue,
   batchSettings,
@@ -3402,6 +3416,9 @@ const {
   batchApexClaimTask,
   batchApexClaimGuess,
 } = tasksApex;
+// 上游 fb2b08d：赛事预约与按里程碑领赛事奖励（guarded 批量任务）
+const { batchAppointPkRoom, batchApexClaimTasks } =
+  createEventTasks(createTaskDeps());
 
 const tasksCampChallenge = createTasksCampChallenge(createTaskDeps());
 const { batchCampChallenge, batchCampClaimTasks } = tasksCampChallenge;
@@ -3854,9 +3871,10 @@ const stopBatch = () => {
 @media (max-width: 768px) {
   .batch-daily-tasks {
     padding: 12px;
-    height: 100vh;
-    overflow-y: auto;
-    overflow-x: auto;
+    /* 回植上游 558c328：用文档流自然滚动代替固定 100vh —— 100vh 未扣除
+       sticky 导航栏高度，iOS 动态工具栏还会进一步压缩可视区，把内容顶出屏幕 */
+    height: auto;
+    overflow: visible;
   }
 
   .main-layout {

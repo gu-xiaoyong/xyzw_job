@@ -31,7 +31,7 @@ export function buildCampMap(members, rawMembers = {}) {
         member?.slot == null,
     );
   const bySlot = new Map();
-  let positionsConfirmed = true;
+  let positionsConfirmed = !sequential;
   const duplicates = new Set();
   for (const member of members) {
     const index = entries.findIndex(
@@ -121,16 +121,11 @@ export function getAttendanceMembers(
   return [...unique.values()];
 }
 
-/** Label copied rosters with the selected match date in Beijing time. */
-export function getAttendanceDate(phase, day, now = Date.now()) {
-  const weekDays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
-  const fallback = {
-    label: `${weekDays[day] || "所选比赛日"}（日期未确定）`,
-    isToday: false,
-  };
+// phase 为周一日期。战报筛选和名单标签共用北京时间的比赛日边界。
+export function getCampDayRange(phase, day) {
   const value = String(phase ?? "");
   if (!/^\d{6}$/.test(value) || !Number.isInteger(day) || day < 0 || day > 6)
-    return fallback;
+    return null;
   const year = 2000 + Number(value.slice(0, 2));
   const month = Number(value.slice(2, 4)) - 1;
   const date = Number(value.slice(4, 6));
@@ -141,14 +136,25 @@ export function getAttendanceDate(phase, day, now = Date.now()) {
     monday.getUTCDate() !== date ||
     monday.getUTCDay() !== 1
   )
-    return fallback;
-  const selectedDate = new Date(
-    monday.getTime() + (day === 0 ? 6 : day - 1) * 86400000,
-  )
+    return null;
+  const startMs =
+    monday.getTime() + (day === 0 ? 6 : day - 1) * 86400000 - 8 * 3600000;
+  return { startMs, endMs: startMs + 86400000 };
+}
+
+/** Label copied rosters with the selected match date in Beijing time. */
+export function getAttendanceDate(phase, day, now = Date.now()) {
+  const weekDays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const fallback = {
+    label: `${weekDays[day] || "所选比赛日"}（日期未确定）`,
+    isToday: false,
+  };
+  const range = getCampDayRange(phase, day);
+  if (!range) return fallback;
+  const selectedDate = new Date(range.startMs + 8 * 3600000)
     .toISOString()
     .slice(0, 10);
-  const today = new Date(now + 8 * 3600000).toISOString().slice(0, 10);
-  const isToday = selectedDate === today;
+  const isToday = now >= range.startMs && now < range.endMs;
   return {
     label: isToday
       ? `今日（${selectedDate}）`

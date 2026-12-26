@@ -14,6 +14,7 @@ export async function prepareBinToken(file, options, dependencies) {
   const meta = file.name.match(/^bin-(.*?)服-([0-2])-(\d{6,12})-(.*)\.bin$/i);
   return {
     id,
+    overrides: ["name", "server", "wsUrl"].filter((key) => options[key].trim()),
     name:
       options.name.trim() ||
       meta?.[4] ||
@@ -29,12 +30,15 @@ export async function prepareBinToken(file, options, dependencies) {
 
 /** Save only confirmed, authenticated files, preserving existing IDs and metadata. */
 export async function saveBinToken(role, tokenStore, storeArrayBuffer) {
-  const { binData, error: _error, ...tokenData } = role;
+  const { binData, error: _error, overrides, ...tokenData } = role;
   if (!(await storeArrayBuffer(role.id, binData))) {
     throw new Error("保存 BIN 失败，请检查浏览器存储空间后重试");
   }
   const existing = tokenStore.gameTokens.find((token) => token.id === role.id);
   if (existing) {
+    for (const key of ["name", "server", "wsUrl"]) {
+      if (existing[key] && !overrides.includes(key)) delete tokenData[key];
+    }
     if (!tokenStore.updateToken(existing.id, tokenData)) {
       throw new Error("账号更新失败，请重新导入");
     }

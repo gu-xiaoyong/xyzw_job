@@ -1,4 +1,7 @@
-import { classifyBusinessError } from "@/utils/batch/errorClassifier";
+import {
+  classifyBusinessError,
+  extractErrorCode,
+} from "@/utils/batch/errorClassifier";
 import { isSameGameValue } from "@/utils/gameValue.js";
 
 import { extractTowerData, resolveTowerActId } from "../towerActId.js";
@@ -22,6 +25,13 @@ const POST_FIGHT_DELAY = 150;
  * 服务端对 evotower_* 有频控(400340)，查询越少越稳，速度也越快。
  */
 const INFO_INTERVAL = 5;
+
+// 200160（模块未开启）是账号级永久状态：重试不会改变结果，直接跳过该账号
+// （移植上游 3c6691e 的 isPermanentSkipError 语义）
+const PERMANENT_SKIP_ERROR_CODES = new Set([200160]);
+
+const isPermanentSkipError = (error) =>
+  PERMANENT_SKIP_ERROR_CODES.has(Number(extractErrorCode(error)));
 
 /**
  * 读取怪异塔信息（跨账号限流排队 + 400340 自适应退避重试）。
@@ -1519,6 +1529,16 @@ export function createTasksTower(deps) {
         5000,
       );
     } catch (err) {
+      // 模块未开启是账号级永久状态：标记 unavailable，调用方直接跳过该账号，
+      // 不重试、不标失败（移植上游 3c6691e）
+      if (isPermanentSkipError(err)) {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${tokenName} 合成模块未开启，跳过该账号`,
+          type: "warning",
+        });
+        return { ...failed, unavailable: true };
+      }
       // Treat like other commands: a transient failure here should not kill
       // the whole token; the caller's dead-loop guard handles the fallout.
       addLog({
@@ -1703,12 +1723,26 @@ export function createTasksTower(deps) {
 
         let loopCount = 0;
         const MAX_LOOPS = 20;
+        let skipped = false;
 
         while (loopCount < MAX_LOOPS && !shouldStop.value) {
           loopCount++;
 
           // One round: claim level rewards + merge same-id pairs
           const round = await runMergeRound(tokenId, token.name);
+
+          // Module not open: skip this token instead of retrying
+          // (上游 3c6691e 移植)
+          if (round.unavailable) {
+            skipped = true;
+            tokenStatus.value[tokenId] = "completed";
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `=== ${token.name} 一键合成模块未开启，已跳过 ===`,
+              type: "warning",
+            });
+            break;
+          }
 
           // Board state could not be read: surface it as a task failure
           // instead of disguising it as "nothing to merge".
@@ -1732,12 +1766,14 @@ export function createTasksTower(deps) {
           await new Promise((res) => setTimeout(res, 500));
         }
 
-        tokenStatus.value[tokenId] = "completed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== ${token.name} 一键合成完成 ===`,
-          type: "success",
-        });
+        if (!skipped) {
+          tokenStatus.value[tokenId] = "completed";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `=== ${token.name} 一键合成完成 ===`,
+            type: "success",
+          });
+        }
       } catch (error) {
         console.error(error);
         tokenStatus.value[tokenId] = "failed";
@@ -1850,6 +1886,7 @@ export function createTasksTower(deps) {
         const MAX_ROUNDS = 50;
         const MAX_CONSECUTIVE_ERRORS = 3;
         let aborted = false;
+        let skipped = false; // 模块未开启(200160)：账号级永久状态，直接跳过
         let costRewardClaimed = false;
 
         while (!shouldStop.value && !aborted) {
@@ -1866,6 +1903,16 @@ export function createTasksTower(deps) {
             lotteryLeftCnt = towerInfoRes?.evoTower?.lotteryLeftCnt || 0;
             consecutiveErrors = 0;
           } catch (err) {
+            // 模块未开启：账号级永久状态，立即跳过不重试（上游 3c6691e 移植）
+            if (isPermanentSkipError(err)) {
+              skipped = true;
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${token.name} 怪异塔模块未开启，跳过该账号`,
+                type: "warning",
+              });
+              break;
+            }
             // Treat info fetch like openbox: retry, abort after repeated failures
             // 此处直连未走限流器，evotower 属限流域，400340/200400 先按 warning 计数
             consecutiveErrors++;
@@ -1907,6 +1954,16 @@ export function createTasksTower(deps) {
                 );
                 costTotalCnt = infoRes?.mergeBox?.costTotalCnt || 0;
               } catch (err) {
+                // 模块未开启：账号级永久状态，立即跳过不重试（上游 3c6691e 移植）
+                if (isPermanentSkipError(err)) {
+                  skipped = true;
+                  addLog({
+                    time: new Date().toLocaleTimeString(),
+                    message: `${token.name} 合成模块未开启，跳过该账号`,
+                    type: "warning",
+                  });
+                  break;
+                }
                 consecutiveErrors++;
                 // 同 evotower_getinfo：直连未走限流器，限流码按 warning 计数
                 const { level } = classifyBusinessError(err);
@@ -1949,6 +2006,16 @@ export function createTasksTower(deps) {
               openFailed = false;
               await new Promise((res) => setTimeout(res, 500));
             } catch (err) {
+              // 模块未开启：账号级永久状态，立即跳过不重试（上游 3c6691e 移植）
+              if (isPermanentSkipError(err)) {
+                skipped = true;
+                addLog({
+                  time: new Date().toLocaleTimeString(),
+                  message: `${token.name} 合成模块未开启，跳过该账号`,
+                  type: "warning",
+                });
+                break;
+              }
               const msg = String(err?.message || err);
               openFailed = true;
               if (msg.includes("12300040")) {
@@ -1973,11 +2040,18 @@ export function createTasksTower(deps) {
             }
           }
 
-          if (aborted) break;
+          if (aborted || skipped) break;
 
           // Merge round: claim level rewards + free grid slots
           mergeRounds++;
           const round = await runMergeRound(tokenId, token.name);
+
+          // Module closed: skip this token instead of retrying
+          // (上游 3c6691e 移植)
+          if (round.unavailable) {
+            skipped = true;
+            break;
+          }
 
           // Track rounds without any successful open: this bounds both
           // "board full" retries and repeated openbox failures. Reset as soon
@@ -2077,12 +2151,22 @@ export function createTasksTower(deps) {
           await new Promise((res) => setTimeout(res, 500));
         }
 
-        tokenStatus.value[tokenId] = aborted ? "failed" : "completed";
-        addLog({
-          time: new Date().toLocaleTimeString(),
-          message: `=== ${token.name} 怪异塔领取+使用+合成完成: 使用钥匙 ${totalUsed} 个，合成 ${mergeRounds} 轮 ===`,
-          type: aborted ? "error" : "success",
-        });
+        if (skipped) {
+          // 模块未开启：按跳过处理，标记 completed 而非 failed（上游 3c6691e 移植）
+          tokenStatus.value[tokenId] = "completed";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `=== ${token.name} 怪异塔模块未开启，已跳过 ===`,
+            type: "warning",
+          });
+        } else {
+          tokenStatus.value[tokenId] = aborted ? "failed" : "completed";
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `=== ${token.name} 怪异塔领取+使用+合成完成: 使用钥匙 ${totalUsed} 个，合成 ${mergeRounds} 轮 ===`,
+            type: aborted ? "error" : "success",
+          });
+        }
       } catch (error) {
         console.error(error);
         tokenStatus.value[tokenId] = "failed";
